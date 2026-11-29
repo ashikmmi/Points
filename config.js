@@ -1,5 +1,5 @@
 // Paste the Web App URL you get from Apps Script > Deploy > New deployment
-const API_URL = "PASTE_YOUR_APPS_SCRIPT_WEB_APP_URL_HERE";
+const API_URL = "https://script.google.com/macros/s/AKfycby46D9y0jXFl_JytAoD4LyNupDARtYSnWH_qZRVofHVPFTE5o8mCGvEUyK2reWaLLAG/exec";
 const APP_TITLE = "Points Tracker";
 
 async function api(action, payload) {
