@@ -1,0 +1,141 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>My Points</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div class="calli" aria-hidden="true"><span class="a">بسم الله الرحمن الرحيم</span><span class="b">الله</span><span class="c">الحمد لله رب العالمين</span></div>
+<div class="wrap">
+
+  <!-- LOGIN -->
+  <section id="login" class="login">
+    <h1>My Points</h1>
+    <p class="muted">Enter your mobile number and the PIN given to you.</p>
+    <form id="loginForm" class="card" autocomplete="off">
+      <label for="mobile">Mobile number</label>
+      <input id="mobile" type="tel" inputmode="numeric" placeholder="05XXXXXXXX" required>
+      <label for="pin">PIN</label>
+      <input id="pin" type="password" inputmode="numeric" maxlength="6" placeholder="••••" required>
+      <div id="loginErr" class="err hidden"></div>
+      <button id="loginBtn" class="full" type="submit">View my points</button>
+    </form>
+  </section>
+
+  <!-- DASHBOARD -->
+  <section id="dash" class="hidden">
+    <div class="top">
+      <div><h1 id="hello"></h1><div id="yearLine" class="muted"></div></div>
+      <button class="ghost" id="logout">Log out</button>
+    </div>
+    <div id="hero" class="hero"></div>
+    <div id="programs"></div>
+    <p class="note">Points are agreed per month. Contact the admin if anything looks wrong.</p>
+  </section>
+
+</div>
+<script src="config.js"></script>
+<script>
+const $ = (id) => document.getElementById(id);
+const MONTHS = ["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"];
+
+function el(tag, cls, text) {
+  const e = document.createElement(tag);
+  if (cls) e.className = cls;
+  if (text !== undefined) e.textContent = text;
+  return e;
+}
+function tile(k, v, cls) {
+  const t = el("div", "tile " + (cls || ""));
+  t.append(el("div", "k", k), el("div", "v", v));
+  return t;
+}
+
+$("loginForm").addEventListener("submit", async (ev) => {
+  ev.preventDefault();
+  const btn = $("loginBtn"), err = $("loginErr");
+  err.classList.add("hidden");
+  btn.disabled = true; btn.textContent = "Checking…";
+  try {
+    const r = await api("login", { mobile: $("mobile").value, pin: $("pin").value });
+    if (!r.ok) throw new Error(r.error || "Login failed");
+    show(r);
+  } catch (e) {
+    err.textContent = e.message === "Failed to fetch" ? "Cannot reach the server. Check your internet." : e.message;
+    err.classList.remove("hidden");
+  } finally {
+    btn.disabled = false; btn.textContent = "View my points";
+  }
+});
+
+$("logout").addEventListener("click", () => {
+  $("pin").value = ""; $("mobile").value = "";
+  $("dash").classList.add("hidden"); $("login").classList.remove("hidden");
+});
+
+function nowIndex(year) {
+  const d = new Date();
+  if (d.getFullYear() < year) return -1;
+  if (d.getFullYear() > year) return 11;
+  return d.getMonth();
+}
+
+function show(r) {
+  $("login").classList.add("hidden");
+  $("dash").classList.remove("hidden");
+  $("hello").textContent = "Hello, " + r.name;
+  $("yearLine").textContent = "Year " + r.year;
+
+  const hero = $("hero");
+  hero.replaceChildren(
+    el("div", "k", "Total balance to give"),
+    el("div", "v", fmt(r.totals.payable) + " pts"),
+    el("div", "s", fmt(r.totals.balanceCY) + " for " + r.year + "  +  " + fmt(r.totals.pendingLY) + " pending from last year")
+  );
+
+  const box = $("programs"); box.replaceChildren();
+  const idx = nowIndex(r.year);
+
+  r.programs.forEach((p) => {
+    const card = el("div", "card");
+    card.append(el("h2", "", p.label + " — " + fmt(p.points) + " points / month"));
+
+    const tiles = el("div", "tiles");
+    tiles.append(
+      tile("Yearly target (×12)", fmt(p.annualTarget)),
+      tile("Given so far", fmt(p.paidCY), "ok"),
+      tile("Balance " + r.year, p.balanceCY < 0 ? "Advance " + fmt(-p.balanceCY) : fmt(p.balanceCY), p.balanceCY > 0 ? "warn" : "ok"),
+      tile("Pending last year", fmt(p.pendingLYRemaining), p.pendingLYRemaining > 0 ? "warn" : "ok")
+    );
+    card.append(tiles);
+
+    if (p.pendingLY > 0) {
+      card.append(el("div", "note",
+        "Last year pending " + fmt(p.pendingLY) + " − given " + fmt(p.collectedLY) + " = " + fmt(p.pendingLYRemaining) + " left"));
+    }
+
+    const t = el("table");
+    const hr = el("tr");
+    ["Month", "Due", "Given", "Balance", ""].forEach((h) => hr.append(el("th", "", h)));
+    t.append(hr);
+    p.months.forEach((v, i) => {
+      const paid = v || 0, bal = Math.max(0, p.points - paid);
+      let st = "upcoming", label = "Upcoming";
+      if (p.points > 0 && paid >= p.points) { st = "paid"; label = "Paid"; }
+      else if (paid > 0) { st = "partial"; label = "Partial"; }
+      else if (i <= idx) { st = "due"; label = "Due"; }
+      const tr = el("tr");
+      tr.append(el("td", "", MONTHS[i]), el("td", "", fmt(p.points)), el("td", "", fmt(paid)), el("td", "", fmt(bal)));
+      const last = el("td"); last.append(el("span", "pill " + st, label)); tr.append(last);
+      t.append(tr);
+    });
+    card.append(t);
+    box.append(card);
+  });
+}
+</script>
+</body>
+</html>

@@ -1,0 +1,285 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Admin – Points</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div class="calli" aria-hidden="true"><span class="a">بسم الله الرحمن الرحيم</span><span class="b">الله</span><span class="c">الحمد لله رب العالمين</span></div>
+<div class="wrap wide">
+
+  <section id="login" class="login">
+    <h1>Admin</h1>
+    <p class="muted">Enter the admin password.</p>
+    <form id="loginForm" class="card" autocomplete="off">
+      <label for="pw">Password</label>
+      <input id="pw" type="password" required>
+      <div id="loginErr" class="err hidden"></div>
+      <button id="loginBtn" class="full" type="submit">Enter</button>
+    </form>
+  </section>
+
+  <section id="app" class="hidden">
+    <div class="top">
+      <h1>Admin <span id="yr" class="muted"></span></h1>
+      <button class="ghost" id="logout">Log out</button>
+    </div>
+    <div id="maintabs" class="maintabs"></div>
+    <div id="content"></div>
+  </section>
+
+</div>
+<script src="config.js"></script>
+<script>
+const $ = (id) => document.getElementById(id);
+const MONTHS = ["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"];
+let PW = "", DATA = null, TXNS = [], TAB = "receive", MTAB = 0;
+// receive-form state survives re-renders
+const S = { cat: "POINTS", mobile: "", sel: new Set(), date: "", amount: "", desc: "", msg: "" };
+
+function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.className = cls; if (text !== undefined) e.textContent = text; return e; }
+function field(labelText, input) { const w = el("div"); const l = el("label", "", labelText); w.append(l, input); w.labelEl = l; return w; }
+function numInput(v) { const i = el("input"); i.type = "number"; i.min = "0"; i.step = "any"; i.inputMode = "decimal"; i.value = (v === null || v === undefined || v === "") ? "" : v; return i; }
+const todayStr = () => { const d = new Date(); return d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0"); };
+const r2 = (n) => Math.round(n * 100) / 100;
+
+async function reload() {
+  const [a, t] = await Promise.all([api("adminList", { password: PW }), api("adminTransactions", { password: PW })]);
+  if (a.ok) DATA = a;
+  if (t.ok) TXNS = t.rows;
+}
+
+$("loginForm").addEventListener("submit", async (ev) => {
+  ev.preventDefault();
+  const btn = $("loginBtn"), err = $("loginErr");
+  err.classList.add("hidden"); btn.disabled = true; btn.textContent = "Checking…";
+  try {
+    const r = await api("adminList", { password: $("pw").value });
+    if (!r.ok) throw new Error(r.error || "Failed");
+    PW = $("pw").value; DATA = r; $("pw").value = "";
+    const t = await api("adminTransactions", { password: PW }); TXNS = t.ok ? t.rows : [];
+    $("login").classList.add("hidden"); $("app").classList.remove("hidden");
+    $("yr").textContent = r.year; S.date = todayStr();
+    render();
+  } catch (e) { err.textContent = e.message; err.classList.remove("hidden"); }
+  finally { btn.disabled = false; btn.textContent = "Enter"; }
+});
+$("logout").onclick = () => { PW = ""; DATA = null; $("app").classList.add("hidden"); $("login").classList.remove("hidden"); };
+
+function render() {
+  const tabs = $("maintabs"); tabs.replaceChildren();
+  [["receive", "Receive / Pay"], ["members", "Members & PINs"], ["txns", "Transactions"]].forEach(([k, label]) => {
+    const b = el("button", k === TAB ? "on" : "", label); b.onclick = () => { TAB = k; render(); }; tabs.append(b);
+  });
+  $("content").replaceChildren();
+  if (TAB === "receive") renderReceive(); else if (TAB === "members") renderMembers(); else renderTxns();
+}
+
+/* ------------------------------------------------------------ RECEIVE */
+function renderReceive() {
+  const card = el("div", "card"); $("content").append(card);
+
+  const dateIn = el("input"); dateIn.type = "date"; dateIn.value = S.date || todayStr();
+  dateIn.oninput = () => { S.date = dateIn.value; };
+
+  const catSel = el("select");
+  [["POINTS", "Santha – received"], ["BM", "BM – received"], ["OTHERS", "Others – received (unknown person)"], ["MANDALAM", "Mandalam – paid out (debit)"]]
+    .forEach(([v, t]) => { const o = el("option", "", t); o.value = v; catSel.append(o); });
+  catSel.value = S.cat;
+
+  const memSel = el("select"); const memWrap = field("Member", memSel);
+  const info = el("div", "note");
+  const chips = el("div", "chips"); const chipWrap = field("Pending months (tick one or more)", chips);
+  const allBtn = el("button", "ghost", "Select all pending"); allBtn.type = "button"; allBtn.style.cssText = "padding:6px 12px;font-size:.85rem;margin-top:8px";
+  const amtIn = numInput(S.amount); const amtWrap = field("Amount (points)", amtIn);
+  const descIn = el("input"); descIn.value = S.desc; descIn.oninput = () => { S.desc = descIn.value; }; const descWrap = field("Note", descIn);
+  const kind = el("div", "note");
+  const btn = el("button", "full", "Record"); btn.type = "button";
+  const msg = el("div"); 
+
+  card.append(field("Date", dateIn), field("Category", catSel), memWrap, info, chipWrap, allBtn, amtWrap, descWrap, kind, msg, btn);
+
+  const isMem = () => S.cat === "POINTS" || S.cat === "BM";
+  const prog = () => DATA.programs.find((p) => p.sheet === S.cat);
+  const member = () => isMem() ? (prog().members.find((m) => m.mobile === S.mobile) || null) : null;
+
+  function items() {
+    if (isMem()) {
+      const m = member(); if (!m) return [];
+      const out = [];
+      if (m.pendingLYRemaining > 0) out.push({ key: "LY", label: "Last year", pend: m.pendingLYRemaining });
+      m.months.forEach((v, i) => { const pend = r2(m.points - (v || 0)); if (pend > 0) out.push({ key: String(i), label: MONTHS[i] + " " + DATA.year, short: MONTHS[i], pend }); });
+      return out;
+    }
+    if (S.cat === "MANDALAM") return DATA.mandalam.map((x, i) => ({ key: String(i), label: MONTHS[i] + " " + DATA.year, short: MONTHS[i], pend: r2(x.due - x.paid) })).filter((x) => x.pend > 0);
+    return [];
+  }
+
+  function buildMembers() {
+    memSel.replaceChildren();
+    const ph = el("option", "", "— select member —"); ph.value = ""; memSel.append(ph);
+    if (!isMem()) return;
+    prog().members.forEach((m) => {
+      const left = r2(Math.max(0, m.balanceCY) + m.pendingLYRemaining);
+      const o = el("option", "", m.name + " · " + m.mobile + (left > 0 ? " · pending " + fmt(left) : " · all paid"));
+      o.value = m.mobile; memSel.append(o);
+    });
+    if (!prog().members.some((m) => m.mobile === S.mobile)) S.mobile = "";
+    memSel.value = S.mobile;
+  }
+
+  function recalc() {
+    const sum = items().filter((x) => S.sel.has(x.key)).reduce((s, x) => s + x.pend, 0);
+    S.amount = sum ? String(r2(sum)) : ""; amtIn.value = S.amount;
+  }
+
+  function buildChips() {
+    chips.replaceChildren();
+    const list = items();
+    S.sel = new Set([...S.sel].filter((k) => list.some((x) => x.key === k)));
+    list.forEach((x) => {
+      const lab = el("label", "chip" + (S.sel.has(x.key) ? " on" : ""));
+      const cb = el("input"); cb.type = "checkbox"; cb.checked = S.sel.has(x.key);
+      cb.onchange = () => { cb.checked ? S.sel.add(x.key) : S.sel.delete(x.key); lab.classList.toggle("on", cb.checked); recalc(); };
+      const full = x.key !== "LY" && isMem() && member() && x.pend === member().points;
+      lab.append(cb, document.createTextNode((x.short || x.label) + " "), el("small", "", fmt(x.pend)));
+      chips.append(lab);
+    });
+    const none = !list.length;
+    const need = isMem() ? !!S.mobile : S.cat === "MANDALAM";
+    chipWrap.classList.toggle("hidden", !need);
+    allBtn.classList.toggle("hidden", !need || none);
+    if (need && none) chips.append(el("span", "muted", "Nothing pending – all months are paid."));
+  }
+
+  function layout() {
+    const mem = isMem(), man = S.cat === "MANDALAM", oth = S.cat === "OTHERS";
+    memWrap.classList.toggle("hidden", !mem);
+    descWrap.labelEl.textContent = oth ? "Description (required – who / why)" : "Note (optional)";
+    descIn.placeholder = oth ? "e.g. Cash received from unknown donor" : "";
+    kind.textContent = man ? "Debit: points given out to Mandalam (" + fmt(DATA.mandalamMonthly) + " per month)." : "Credit: points received.";
+    btn.textContent = man ? "Record payout" : "Record receipt";
+    const m = member();
+    if (m) info.textContent = "Points " + fmt(m.points) + "/month · Given " + fmt(m.paidCY) + " · Balance " + fmt(m.balanceCY) + " · Last-year left " + fmt(m.pendingLYRemaining);
+    else if (man) info.textContent = "Paid so far: " + fmt(DATA.mandalam.reduce((s, x) => s + x.paid, 0)) + " of " + fmt(DATA.mandalam.reduce((s, x) => s + x.due, 0));
+    else info.textContent = "";
+    info.classList.toggle("hidden", !info.textContent);
+    msg.replaceChildren();
+    if (S.msg) { msg.className = "okbox"; msg.textContent = S.msg; } else msg.className = "";
+  }
+
+  catSel.onchange = () => { S.cat = catSel.value; S.mobile = ""; S.sel = new Set(); S.amount = ""; S.msg = ""; amtIn.value = ""; buildMembers(); buildChips(); layout(); };
+  memSel.onchange = () => { S.mobile = memSel.value; S.sel = new Set(); S.amount = ""; S.msg = ""; amtIn.value = ""; buildChips(); layout(); };
+  amtIn.oninput = () => { S.amount = amtIn.value; };
+  allBtn.onclick = () => { items().forEach((x) => S.sel.add(x.key)); buildChips(); recalc(); };
+
+  btn.onclick = async () => {
+    const amount = Number(amtIn.value);
+    const err = (t) => { msg.className = "err"; msg.textContent = t; };
+    if (isMem() && !S.mobile) return err("Select a member");
+    if (S.cat !== "OTHERS" && !S.sel.size) return err("Tick at least one month");
+    if (!(amount > 0)) return err("Enter an amount");
+    if (S.cat === "OTHERS" && !descIn.value.trim()) return err("Enter a description");
+    btn.disabled = true; const label = btn.textContent; btn.textContent = "Saving…";
+    try {
+      const r = await api("adminPay", { password: PW, category: S.cat, mobile: S.mobile, months: [...S.sel], amount, date: S.date, description: descIn.value });
+      if (!r.ok) throw new Error(r.error);
+      const who = isMem() ? member().name + " – " : "";
+      S.msg = "Saved ✓ " + who + fmt(amount) + " " + (S.cat === "MANDALAM" ? "debited" : "credited") + (r.txn.balance !== null ? ". In-hand balance: " + fmt(r.txn.balance) : "");
+      S.sel = new Set(); S.amount = ""; S.desc = ""; descIn.value = ""; amtIn.value = "";
+      await reload(); buildMembers(); buildChips(); layout();
+    } catch (e) { err(e.message === "Failed to fetch" ? "Cannot reach the server" : e.message); }
+    finally { btn.disabled = false; btn.textContent = label; }
+  };
+
+  buildMembers(); buildChips(); layout();
+}
+
+/* ------------------------------------------------------------ MEMBERS */
+function renderMembers() {
+  const root = $("content");
+  const top = el("div", "tabs");
+  DATA.programs.forEach((p, i) => { const b = el("button", i === MTAB ? "on" : "", p.label + " (" + p.members.length + ")"); b.onclick = () => { MTAB = i; render(); }; top.append(b); });
+  const mk = el("button", "ghost", "Create missing PINs");
+  mk.onclick = async () => {
+    const r = await api("adminCreatePins", { password: PW }); if (!r.ok) return alert(r.error);
+    await reload(); render(); alert(r.created + " new PIN(s) created");
+  };
+  top.append(mk);
+  const q = el("input"); q.type = "search"; q.placeholder = "Search name or mobile";
+  const bar = el("div", "bar"); bar.append(q);
+  const note = el("p", "note", "To record money received use the Receive / Pay tab (it also writes the Transactions sheet). Changes here only correct the member sheet.");
+  const list = el("div");
+  root.append(top, bar, note, list);
+  const draw = () => {
+    list.replaceChildren();
+    const s = q.value.trim().toLowerCase(), prog = DATA.programs[MTAB];
+    prog.members.filter((m) => !s || m.name.toLowerCase().includes(s) || String(m.mobile).includes(s)).forEach((m) => list.append(card(prog.sheet, m)));
+  };
+  q.addEventListener("input", draw); draw();
+}
+
+function card(sheet, m) {
+  const c = el("div", "card");
+  const head = el("div", "mhead");
+  head.append(el("h2", "", m.name), el("span", "muted", m.mobile + "  ·  " + fmt(m.points) + " pts/month"));
+  c.append(head);
+
+  const pinIn = el("input"); pinIn.type = "text"; pinIn.inputMode = "numeric"; pinIn.maxLength = 6; pinIn.value = m.pin || "";
+  const pinBtn = el("button", "ghost", "Set PIN"); const pinMsg = el("span", "saved");
+  pinBtn.onclick = async () => {
+    pinBtn.disabled = true;
+    const r = await api("adminSetPin", { password: PW, mobile: m.mobile, pin: pinIn.value });
+    pinBtn.disabled = false; pinMsg.textContent = r.ok ? "PIN saved" : r.error; pinMsg.style.color = r.ok ? "" : "var(--bad)";
+    if (r.ok) m.pin = pinIn.value;
+  };
+  const pr = el("div", "pinrow"); pr.append(field("PIN (4–6 digits)", pinIn), pinBtn, pinMsg); c.append(pr);
+
+  const grid = el("div", "mgrid");
+  const mIn = MONTHS.map((mn, i) => { const inp = numInput(m.months[i]); grid.append(field(mn, inp)); return inp; });
+  c.append(grid);
+  const extra = el("div", "extra");
+  const pend = numInput(m.pendingLY || ""), coll = numInput(m.collectedLY || "");
+  extra.append(field("Pending from last year", pend), field("Collected from last year", coll)); c.append(extra);
+
+  const foot = el("div", "foot"), sum = el("div", "sum"), msg = el("span", "saved"), save = el("button", "", "Save correction");
+  const upd = () => {
+    const paid = mIn.reduce((s, i) => s + (Number(i.value) || 0), 0);
+    const left = Math.max(0, (Number(pend.value) || 0) - (Number(coll.value) || 0));
+    sum.textContent = "Given " + fmt(paid) + "  ·  Balance " + fmt(m.points * 12 - paid) + "  ·  Last-year left " + fmt(left);
+  };
+  [...mIn, pend, coll].forEach((i) => i.addEventListener("input", () => { upd(); msg.textContent = ""; })); upd();
+  save.onclick = async () => {
+    save.disabled = true; msg.textContent = "";
+    try {
+      const r = await api("adminSave", { password: PW, sheet, mobile: m.mobile, months: mIn.map((i) => i.value), pending: pend.value, collected: coll.value });
+      if (!r.ok) throw new Error(r.error);
+      Object.assign(m, r.member, { pin: m.pin }); msg.style.color = ""; msg.textContent = "Saved ✓";
+    } catch (e) { msg.style.color = "var(--bad)"; msg.textContent = e.message; }
+    finally { save.disabled = false; }
+  };
+  foot.append(sum, msg, save); c.append(foot);
+  return c;
+}
+
+/* -------------------------------------------------------- TRANSACTIONS */
+function renderTxns() {
+  const card = el("div", "card"); $("content").append(card);
+  card.append(el("h2", "", "Latest transactions"));
+  if (!TXNS.length) { card.append(el("p", "muted", "No transactions yet.")); return; }
+  const wrap = el("div", "scroll"), t = el("table"), hr = el("tr");
+  ["Date", "Type", "Description", "Credit", "Debit", "Balance"].forEach((h) => hr.append(el("th", "", h))); t.append(hr);
+  TXNS.forEach((x) => {
+    const tr = el("tr");
+    const d = el("td", "desc", x.description);
+    tr.append(el("td", "", x.date), el("td", "", x.type), d, el("td", "", x.credit ? fmt(x.credit) : ""), el("td", "", x.debit ? fmt(x.debit) : ""), el("td", "", x.balance === null ? "" : fmt(x.balance)));
+    t.append(tr);
+  });
+  wrap.append(t); card.append(wrap);
+}
+</script>
+</body>
+</html>
